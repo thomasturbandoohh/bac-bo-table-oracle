@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+- Robot loop: `/api/public/bot/tick` is served in src/server.ts with ctx.waitUntil (~27s loop, self re-invokes); a per-minute managed schedule is the watchdog. Why: Workers are request-bound and need sub-minute reaction.
+- Credentials live in `bot_config` (RLS on, no policies, service role only); server functions verify the hashed access key. Why: single owner, no accounts.
+- Strategy and message formatting stay pure in src/lib/strategy.ts with tests in src/test/strategy.test.ts.
+- Entry images are CDN assets in src/assets/*.asset.json, sent to Telegram as absolute URLs from the request origin.
