@@ -24,19 +24,19 @@ const STORAGE = "billion-key";
 const inputCls =
   "w-full rounded-xl border border-input bg-background/60 px-4 py-3 text-sm text-foreground placeholder:text-muted-foreground/70 outline-hidden focus:border-primary/60 focus:ring-3 focus:ring-ring/30 transition";
 const btnCls =
-  "inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-bold tracking-wide text-primary-foreground transition hover:brightness-110 disabled:opacity-60";
+  "inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-bold tracking-wide text-primary-foreground transition duration-300 hover:brightness-110 active:scale-[0.98] disabled:opacity-60";
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <main className="flex min-h-screen flex-col items-center justify-center bg-background px-4 py-12 font-sans">
-      <h1 className="mb-8 text-3xl font-bold tracking-[0.35em] text-primary">BILLION</h1>
+      <h1 className="mb-8 text-4xl font-extrabold tracking-[0.3em] text-foreground animate-in fade-in slide-in-from-top-4 duration-700">BILLION</h1>
       <div className="w-full max-w-md">{children}</div>
     </main>
   );
 }
 
 function Card({ children }: { children: React.ReactNode }) {
-  return <section className="rounded-3xl border border-border bg-card p-7 shadow-glow">{children}</section>;
+  return <section className="rounded-3xl border border-border bg-card p-7 shadow-glow animate-in fade-in zoom-in-95 duration-500">{children}</section>;
 }
 
 function Index() {
@@ -89,20 +89,26 @@ function Index() {
   return <Shell>{p.running ? <RunningCard accessKey={key} /> : <ConfigCard accessKey={key} saved={p.saved} />}</Shell>;
 }
 
+const KEY_LEN = 16;
+
 function KeyCard({ firstTime, onOk }: { firstTime: boolean; onOk: (k: string) => void }) {
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
   const doLogin = useServerFn(login);
   const m = useMutation({
     mutationFn: (k: string) => doLogin({ data: { key: k } }),
-    onSuccess: (r, k) => (r.ok ? onOk(k) : setError("Key inválida.")),
+    onSuccess: (r, k) => {
+      if (r.ok) return onOk(k);
+      setError("Key inválida.");
+      setValue("");
+    },
     onError: () => setError("Erro ao verificar. Tente de novo."),
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setError("");
-    if (value.trim().length < 4) return setError("A key precisa ter pelo menos 4 caracteres.");
-    m.mutate(value.trim());
+    if (value.length !== KEY_LEN) return setError(`A key tem ${KEY_LEN} caracteres.`);
+    m.mutate(value);
   };
   return (
     <Card>
@@ -115,10 +121,39 @@ function KeyCard({ firstTime, onOk }: { firstTime: boolean; onOk: (k: string) =>
           {firstTime ? "A primeira key digitada vira a key de acesso do painel." : "Só a key de acesso libera o painel."}
         </p>
       </div>
-      <form onSubmit={submit} className="space-y-4">
-        <input aria-label="Key de acesso" type="password" className={inputCls} placeholder="Sua key" value={value} onChange={(e) => setValue(e.target.value)} />
-        {error && <p className="text-sm text-destructive">{error}</p>}
-        <button type="submit" className={btnCls} disabled={m.isPending}>
+      <form onSubmit={submit} className="space-y-5">
+        <label className="relative block cursor-text">
+          <input
+            aria-label="Key de acesso"
+            autoFocus
+            autoComplete="off"
+            maxLength={KEY_LEN}
+            className="absolute inset-0 h-full w-full opacity-0"
+            value={value}
+            onChange={(e) => {
+              setError("");
+              setValue(e.target.value.replace(/\s/g, "").slice(0, KEY_LEN));
+            }}
+          />
+          <div className="grid grid-cols-8 gap-2">
+            {Array.from({ length: KEY_LEN }, (_, i) => {
+              const filled = i < value.length;
+              const active = i === value.length;
+              return (
+                <div
+                  key={i}
+                  className={`flex aspect-square items-center justify-center rounded-xl border transition-all duration-300 ${
+                    active ? "scale-105 border-primary bg-primary/10" : filled ? "border-primary/40 bg-secondary" : "border-border bg-background/50"
+                  }`}
+                >
+                  <span className={`h-2.5 w-2.5 rounded-full bg-primary transition-all duration-300 ${filled ? "scale-100 opacity-100" : "scale-0 opacity-0"}`} />
+                </div>
+              );
+            })}
+          </div>
+        </label>
+        {error && <p className="text-center text-sm text-destructive animate-in fade-in">{error}</p>}
+        <button type="submit" className={btnCls} disabled={m.isPending || value.length !== KEY_LEN}>
           {m.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
           Entrar
         </button>
@@ -180,9 +215,21 @@ function ConfigCard({ accessKey, saved }: { accessKey: string; saved: Saved }) {
   );
 }
 
+const ROBOT_TEXT = "Fui ligado com sucesso! Já estou analisando a mesa e mandando os sinais no seu canal.";
+
 function RunningCard({ accessKey }: { accessKey: string }) {
   const qc = useQueryClient();
   const stop = useServerFn(stopBot);
+  const [shown, setShown] = useState("");
+  useEffect(() => {
+    let i = 0;
+    const t = setInterval(() => {
+      i++;
+      setShown(ROBOT_TEXT.slice(0, i));
+      if (i >= ROBOT_TEXT.length) clearInterval(t);
+    }, 28);
+    return () => clearInterval(t);
+  }, []);
   const m = useMutation({
     mutationFn: () => stop({ data: { key: accessKey } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["panel"] }),
@@ -190,23 +237,25 @@ function RunningCard({ accessKey }: { accessKey: string }) {
   return (
     <Card>
       <div className="flex flex-col items-center text-center">
-        <div className="relative mb-5">
-          <span className="absolute inset-0 animate-ping rounded-full bg-success/25" />
-          <div className="relative flex h-20 w-20 items-center justify-center rounded-full border border-success/40 bg-success/10 text-success">
+        <div className="relative mb-6 animate-in zoom-in-50 duration-700">
+          <span className="absolute inset-0 animate-ping rounded-full bg-primary/25" />
+          <div className="animate-talk relative flex h-20 w-20 items-center justify-center rounded-full border border-primary/40 bg-primary/15 text-primary">
             <Bot className="h-10 w-10" />
           </div>
         </div>
-        <h2 className="text-xl font-bold text-foreground">Robô ligado com sucesso!</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Já estou analisando a mesa e mandando os sinais no seu canal. Pode fechar o site: continuo rodando no servidor.
-        </p>
-        <div className="mt-5 inline-flex items-center gap-2 rounded-full bg-secondary px-3 py-1 text-xs font-medium text-success">
-          <span className="h-2 w-2 rounded-full bg-success" /> Online
+        <div className="relative min-h-[4.5rem] w-full rounded-2xl bg-secondary px-4 py-3 text-sm text-foreground animate-in fade-in slide-in-from-bottom-2 duration-500">
+          <span className="absolute -top-1.5 left-1/2 h-3 w-3 -translate-x-1/2 rotate-45 bg-secondary" />
+          <span className="relative">{shown}</span>
+          {shown.length < ROBOT_TEXT.length && <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-primary align-middle" />}
+        </div>
+        <p className="mt-3 text-xs text-muted-foreground">Pode fechar o site: continuo rodando no servidor.</p>
+        <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-secondary px-3 py-1 text-xs font-medium text-success">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-success" /> Online
         </div>
         <button
           onClick={() => m.mutate()}
           disabled={m.isPending}
-          className="mt-7 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-destructive/50 bg-destructive/10 px-4 py-3 text-sm font-bold text-destructive transition hover:bg-destructive/20 disabled:opacity-60"
+          className="mt-7 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-destructive/50 bg-destructive/10 px-4 py-3 text-sm font-bold text-destructive transition duration-300 hover:bg-destructive/20 disabled:opacity-60"
         >
           {m.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <PowerOff className="h-4 w-4" />}
           Desligar
