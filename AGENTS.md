@@ -30,7 +30,8 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## Project rules
-- Robot loop: `/api/public/bot/tick` is served in src/server.ts with ctx.waitUntil (~27s loop, self re-invokes); a per-minute managed schedule is the watchdog. Why: Workers are request-bound and need sub-minute reaction.
+- Robot loop: the authenticated `/api/public/bot/tick` route uses `bot-loop.server.ts` and request-scoped `waitUntil` from `cloudflare:workers` (25s loop, self re-invokes); the minute schedule is the watchdog. Why: the hosting adapter does not pass Workers ctx to the custom server entry, and entries need sub-minute reaction.
+- Telegram entries become open signals only after a successful photo or text delivery; log message IDs without credentials. Why: failed sends must not be reported as real signals.
 - Credentials live in `bot_config` (RLS on, no policies, service role only); server functions verify the hashed access key. Why: single owner, no accounts.
 - Strategy and message formatting stay pure in src/lib/strategy.ts with tests in src/test/strategy.test.ts.
 - Entry images are CDN assets in src/assets/*.asset.json, sent to Telegram as absolute URLs from the request origin.

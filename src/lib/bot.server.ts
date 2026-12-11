@@ -39,8 +39,11 @@ export async function telegram(token: string, method: string, payload: Record<st
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
   });
-  const body = (await res.json()) as { ok: boolean; description?: string };
+  const body = (await res.json()) as { ok: boolean; description?: string; result?: { message_id?: number } };
   if (!body.ok) console.error(`Telegram ${method} failed: ${body.description ?? res.status}`);
+  if (body.ok && (method === "sendMessage" || method === "sendPhoto")) {
+    console.info(`[bot] Telegram ${method} delivered message ${body.result?.message_id ?? "unknown"}`);
+  }
   return body;
 }
 
@@ -48,13 +51,14 @@ function betButton(url: string) {
   return { inline_keyboard: [[{ text: "🎰 APOSTAR AQUI", url }]] };
 }
 
-async function sendEntry(cfg: Config, origin: string, side: "player" | "banker", last: Outcome) {
+export async function sendEntry(cfg: Config, origin: string, side: "player" | "banker", last: Outcome) {
   const caption = entryText(side, last);
   const asset = side === "player" ? blueAsset : redAsset;
   const photo = `${origin}${asset.url}`;
   const r = await telegram(cfg.bot_token, "sendPhoto", { chat_id: cfg.chat_id, photo, caption, parse_mode: "HTML", reply_markup: betButton(cfg.bet_url) });
   if (!r.ok) {
-    await telegram(cfg.bot_token, "sendMessage", { chat_id: cfg.chat_id, text: caption, parse_mode: "HTML", reply_markup: betButton(cfg.bet_url) });
+    const fallback = await telegram(cfg.bot_token, "sendMessage", { chat_id: cfg.chat_id, text: caption, parse_mode: "HTML", reply_markup: betButton(cfg.bet_url) });
+    if (!fallback.ok) throw new Error("Telegram não confirmou a entrega da entrada.");
   }
 }
 
@@ -84,7 +88,7 @@ async function loadConfig(): Promise<Config | null> {
 async function processOnce(cfg: Config, origin: string): Promise<string | null> {
   const history = await fetchHistory(cfg.lynx_key);
   const newest = history.at(-1);
-  if (!newest) return null;
+  if (!newest) throw new Error("LynxMetrics retornou histórico sem rodadas válidas.");
   const { data: row } = await supabaseAdmin.from("bot_state").select("*").eq("id", 1).single();
   if (!row) return newest.id;
 
@@ -141,6 +145,7 @@ async function processOnce(cfg: Config, origin: string): Promise<string | null> 
       updated_at: new Date().toISOString(),
     })
     .eq("id", 1);
+  console.info(`[bot] processed round ${newest.id} settled ${newest.settledAt}; signal ${state.openSignal ? "open" : "none"}`);
   return newest.id;
 }
 
