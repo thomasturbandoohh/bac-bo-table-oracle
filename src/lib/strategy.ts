@@ -90,11 +90,22 @@ export function decideEntry(history: Round[]): Side | null {
   const pBase = (seq.reduce((a, x) => a + isP(x), 0) + 1) / (n + 2);
 
   // Markov order 1 and 2: probability next is player.
-  let c1 = 0, t1 = 0, c2 = 0, t2 = 0;
+  let c1 = 0,
+    t1 = 0,
+    c2 = 0,
+    t2 = 0;
   for (let i = 2; i < n; i++) {
-    const a = seq[i - 2], b = seq[i - 1], c = seq[i];
-    if (b === last) { t1++; c1 += isP(c); }
-    if (a === prev && b === last) { t2++; c2 += isP(c); }
+    const a = seq[i - 2],
+      b = seq[i - 1],
+      c = seq[i];
+    if (b === last) {
+      t1++;
+      c1 += isP(c);
+    }
+    if (a === prev && b === last) {
+      t2++;
+      c2 += isP(c);
+    }
   }
   const pM1 = (c1 + 1) / (t1 + 2);
   const pM2 = (c2 + 1) / (t2 + 2);
@@ -106,7 +117,10 @@ export function decideEntry(history: Round[]): Side | null {
   let len = 1;
   for (let i = 1; i < n; i++) {
     if (seq[i] === seq[i - 1]) len++;
-    else { runs.push(len); len = 1; }
+    else {
+      runs.push(len);
+      len = 1;
+    }
   }
   const reach = runs.filter((r) => r >= runLen).length;
   const survive = runs.filter((r) => r >= runLen + 1).length;
@@ -130,7 +144,7 @@ export function decideEntry(history: Round[]): Side | null {
 
 export const emoji = (o: Outcome) => (o === "player" ? "🔵" : o === "banker" ? "🔴" : "🟡");
 export const colorName = (s: Side) => (s === "player" ? "AZUL" : "VERMELHO");
-export const fmtRate = (r: number) => `${r.toFixed(1).replace(".", ",")}%`;
+export const fmtRate = (r: number) => `${r.toFixed(1)}%`;
 
 export function fmtResult(r: Round): string {
   if (r.outcome === "banker") return `🔴 ${r.banker} x ${r.player} 🔵`;
@@ -138,24 +152,24 @@ export function fmtResult(r: Round): string {
   return `🟡 ${r.player} x ${r.banker} 🟡`;
 }
 
-export function entryText(side: Side, lastOutcome: Outcome): string {
-  return `<b>ENTRADA CONFIRMADA 🚨</b>\n\n🎲 Mesa: Bac Bo Live\n${emoji(side)} Entrar no: ${colorName(side)}\n🟡 Proteção: EMPATE\n🔁 Até 1 gale\n🎯 Último resultado: ${emoji(lastOutcome)}`;
+/** Entrada no estilo dos prints do canal. */
+export function entryText(side: Side, _lastOutcome: Outcome): string {
+  return `🎯 ENTRADA: ${emoji(side)} ${colorName(side)}\nProteção: 🟡`;
 }
 
 export function eventText(e: BotEvent): string {
   switch (e.type) {
     case "gale":
-      return `<b>GALE 1 ⚠️</b>\n\nSaiu ${emoji(e.round.outcome)}, seguimos para o gale.\n${emoji(e.side)} Dobrar no: ${colorName(e.side)}\n🟡 Manter proteção no EMPATE`;
-    case "green": {
-      const line =
-        e.kind === "first" ? "🎯 Acertamos de primeira" : e.kind === "gale" ? "🔁 Batemos no gale" : "🛡️ A proteção no empate pagou";
-      return `<b>GREEN ✅✅✅</b>\n\n${line}\n🎲 Resultado: ${fmtResult(e.round)}\n📈 Assertividade: ${fmtRate(e.rate)}`;
-    }
+      return `⚠️ G1: ${emoji(e.side)} ${colorName(e.side)}\nProteção: 🟡`;
+    case "green":
+      // Empate na entrada ou no G1 conta como green, com mensagem própria.
+      if (e.kind === "tie") return `🟡 EMPATE NO BAC BO!`;
+      return `✅ GREEN NO BAC BO!`;
     case "red":
-      return `<b>RED ❌❌❌</b>\n\n🎲 Resultado: ${fmtResult(e.round)}\n📉 Assertividade: ${fmtRate(e.rate)}\n🧠 Voltando a analisar a mesa…`;
+      return `❌ RED NO BAC BO!`;
     case "score":
-      return `<b>PLACAR 📊</b>\n\n✅ Green: ${e.greens}\n❌ Red: ${e.reds}\n🎯 Assertividade: ${fmtRate(e.rate)}`;
+      return `📊 PLACAR ATUAL\nVitória: ${e.greens}\nLoss: ${e.reds}\nAssertividade: ${fmtRate(e.rate)}`;
     case "streak":
-      return `<b>SEQUÊNCIA 🔥🔥🔥</b>\n\nEstamos com ${e.count} greens seguidos!\nFica ligado no próximo sinal.`;
+      return `🔥 SEQUÊNCIA\n${e.count} greens seguidos!`;
   }
 }

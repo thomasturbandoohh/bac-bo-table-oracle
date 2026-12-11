@@ -1,7 +1,5 @@
 // Server-only robot: reads Bac Bo Live rounds, runs the strategy and posts to Telegram.
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import blueAsset from "@/assets/signal-blue.jpg.asset.json";
-import redAsset from "@/assets/signal-red.jpg.asset.json";
 import { applyRounds, decideEntry, entryText, eventText, type BotState, type OpenSignal, type Outcome, type Round } from "./strategy";
 
 const LYNX = "https://api.lynxmetrics.com/v1/bacbo-live";
@@ -51,15 +49,15 @@ function betButton(url: string) {
   return { inline_keyboard: [[{ text: "🎰 APOSTAR AQUI", url }]] };
 }
 
-export async function sendEntry(cfg: Config, origin: string, side: "player" | "banker", last: Outcome) {
-  const caption = entryText(side, last);
-  const asset = side === "player" ? blueAsset : redAsset;
-  const photo = `${origin}${asset.url}`;
-  const r = await telegram(cfg.bot_token, "sendPhoto", { chat_id: cfg.chat_id, photo, caption, parse_mode: "HTML", reply_markup: betButton(cfg.bet_url) });
-  if (!r.ok) {
-    const fallback = await telegram(cfg.bot_token, "sendMessage", { chat_id: cfg.chat_id, text: caption, parse_mode: "HTML", reply_markup: betButton(cfg.bet_url) });
-    if (!fallback.ok) throw new Error("Telegram não confirmou a entrega da entrada.");
-  }
+/** Entrada em texto limpo (estilo do canal) + botão APOSTAR AQUI. */
+export async function sendEntry(cfg: Config, _origin: string, side: "player" | "banker", last: Outcome) {
+  const text = entryText(side, last);
+  const r = await telegram(cfg.bot_token, "sendMessage", {
+    chat_id: cfg.chat_id,
+    text,
+    reply_markup: betButton(cfg.bet_url),
+  });
+  if (!r.ok) throw new Error("Telegram não confirmou a entrega da entrada.");
 }
 
 async function acquireLock(seconds: number): Promise<boolean> {
@@ -118,7 +116,6 @@ async function processOnce(cfg: Config, origin: string): Promise<string | null> 
     await telegram(cfg.bot_token, "sendMessage", {
       chat_id: cfg.chat_id,
       text: eventText(e),
-      parse_mode: "HTML",
       ...(withButton ? { reply_markup: betButton(cfg.bet_url) } : {}),
     });
   }
