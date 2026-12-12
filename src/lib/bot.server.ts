@@ -49,7 +49,7 @@ function betButton(url: string) {
   return { inline_keyboard: [[{ text: "🎰 APOSTAR AQUI", url }]] };
 }
 
-/** Entrada em texto limpo (estilo do canal) + botão APOSTAR AQUI. */
+/** Entrada em texto limpo (estilo do canal) + botão APOSTAR AQUI só na entrada confirmada. */
 export async function sendEntry(cfg: Config, _origin: string, side: "player" | "banker", last: Outcome) {
   const text = entryText(side, last);
   const r = await telegram(cfg.bot_token, "sendMessage", {
@@ -112,11 +112,10 @@ async function processOnce(cfg: Config, origin: string): Promise<string | null> 
   const { state: next, events } = applyRounds(state, fresh);
   state = next;
   for (const e of events) {
-    const withButton = e.type === "gale";
+    // Botão "APOSTAR AQUI" só na entrada confirmada (sendEntry). Gale e demais eventos vão sem link.
     await telegram(cfg.bot_token, "sendMessage", {
       chat_id: cfg.chat_id,
       text: eventText(e),
-      ...(withButton ? { reply_markup: betButton(cfg.bet_url) } : {}),
     });
   }
 

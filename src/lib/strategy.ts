@@ -1,4 +1,4 @@
-// Pure signal logic: pattern analysis and the signal state machine. Never sent to the browser.
+// Pure signal logic: multi-strategy consensus + signal state machine. Never sent to the browser.
 export type Side = "player" | "banker";
 export type Outcome = Side | "tie";
 
@@ -69,77 +69,210 @@ export function applyRounds(state: BotState, rounds: Round[]): { state: BotState
   return { state: s, events };
 }
 
-const logit = (p: number) => Math.log(p / (1 - p));
-const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
-const clamp = (p: number) => Math.min(0.95, Math.max(0.05, p));
+const isP = (x: Side | undefined) => (x === "player" ? 1 : 0);
+const opposite = (s: Side): Side => (s === "player" ? "banker" : "player");
+
+function sidesOnly(history: Round[]): Side[] {
+  return history.map((r) => r.outcome).filter((o): o is Side => o !== "tie");
+}
+
+function runLength(seq: Side[]): number {
+  if (seq.length === 0) return 0;
+  const last = seq[seq.length - 1]!;
+  let n = 1;
+  for (let i = seq.length - 2; i >= 0 && seq[i] === last; i--) n++;
+  return n;
+}
+
+function markovProb(seq: Side[], order: 1 | 2): number | null {
+  const n = seq.length;
+  if (n < order + 5) return null;
+  const last = seq[n - 1]!;
+  const prev = seq[n - 2];
+  let c = 0;
+  let t = 0;
+  for (let i = order; i < n; i++) {
+    if (order === 1) {
+      if (seq[i - 1] === last) {
+        t++;
+        c += isP(seq[i]);
+      }
+    } else if (prev !== undefined && seq[i - 2] === prev && seq[i - 1] === last) {
+      t++;
+      c += isP(seq[i]);
+    }
+  }
+  if (t < 4) return null;
+  return (c + 1) / (t + 2);
+}
+
+function windowRate(seq: Side[], size: number): number | null {
+  if (seq.length < size) return null;
+  const w = seq.slice(-size);
+  return (w.reduce((a, x) => a + isP(x), 0) + 1) / (w.length + 2);
+}
+
+function chopScore(seq: Side[], lookback: number): number | null {
+  if (seq.length < lookback + 1) return null;
+  const w = seq.slice(-lookback);
+  let flips = 0;
+  for (let i = 1; i < w.length; i++) if (w[i] !== w[i - 1]) flips++;
+  return flips / (w.length - 1);
+}
+
+function patternRepeat(seq: Side[], patternLen: number): Side | null {
+  if (seq.length < patternLen * 3) return null;
+  const pat = seq.slice(-patternLen);
+  let hits = 0;
+  let total = 0;
+  for (let i = 0; i + patternLen < seq.length; i++) {
+    let match = true;
+    for (let j = 0; j < patternLen; j++) {
+      if (seq[i + j] !== pat[j]) {
+        match = false;
+        break;
+      }
+    }
+    if (!match) continue;
+    const next = seq[i + patternLen];
+    if (!next) continue;
+    total++;
+    if (next === pat[0]) hits++; // weak signal; we track side of what followed
+  }
+  // Count what actually followed the pattern historically
+  let followP = 0;
+  let followT = 0;
+  for (let i = 0; i + patternLen < seq.length; i++) {
+    let match = true;
+    for (let j = 0; j < patternLen; j++) {
+      if (seq[i + j] !== pat[j]) {
+        match = false;
+        break;
+      }
+    }
+    if (!match) continue;
+    const next = seq[i + patternLen];
+    if (!next) continue;
+    followT++;
+    followP += isP(next);
+  }
+  if (followT < 3) return null;
+  const p = (followP + 1) / (followT + 2);
+  if (Math.abs(p - 0.5) < 0.12) return null;
+  return p > 0.5 ? "player" : "banker";
+}
+
+function streakBreakVote(seq: Side[]): Side | null {
+  const len = runLength(seq);
+  const last = seq[seq.length - 1];
+  if (!last || len < 4) return null;
+  // After long streak, vote mean-reversion (break)
+  if (len >= 5) return opposite(last);
+  if (len === 4) return opposite(last);
+  return null;
+}
+
+function streakContinueVote(seq: Side[]): Side | null {
+  const len = runLength(seq);
+  const last = seq[seq.length - 1];
+  if (!last || len < 2 || len > 3) return null;
+  // Short healthy streak: slight continue bias
+  return last;
+}
+
+function scoreGapVote(history: Round[]): Side | null {
+  const recent = history.filter((r) => r.outcome !== "tie").slice(-20);
+  if (recent.length < 12) return null;
+  let playerEdge = 0;
+  for (const r of recent) {
+    const gap = r.player - r.banker;
+    if (r.outcome === "player") playerEdge += gap;
+    else playerEdge -= gap;
+  }
+  if (Math.abs(playerEdge) < 8) return null;
+  return playerEdge > 0 ? "player" : "banker";
+}
+
+function alternationVote(seq: Side[]): Side | null {
+  const chop = chopScore(seq, 10);
+  if (chop === null) return null;
+  const last = seq[seq.length - 1];
+  if (!last) return null;
+  // Strong chop → expect alternate
+  if (chop >= 0.7) return opposite(last);
+  // Very sticky → expect continue
+  if (chop <= 0.25 && runLength(seq) >= 2) return last;
+  return null;
+}
+
+function majoritySide(votes: Array<Side | null>, minAgree: number): Side | null {
+  let p = 0;
+  let b = 0;
+  for (const v of votes) {
+    if (v === "player") p++;
+    else if (v === "banker") b++;
+  }
+  if (p >= minAgree && p > b) return "player";
+  if (b >= minAgree && b > p) return "banker";
+  return null;
+}
 
 /**
- * Decides the next entry from history (oldest first), or null when no edge is found.
- * Combines 2nd and 1st order Markov transitions, run-length survival and base rate.
+ * Multi-strategy live consensus.
+ * Only enters when several independent strategies agree on the same side.
+ * Fewer signals, higher filter — tuned for selective assertiveness.
  */
 export function decideEntry(history: Round[]): Side | null {
-  const seq = history.map((r) => r.outcome).filter((o): o is Side => o !== "tie");
-  if (seq.length < 30) return null;
-  const n = seq.length;
-  const last = seq[n - 1];
-  const prev = seq[n - 2];
-  if (!last || !prev) return null;
-  const isP = (x: Side | undefined) => (x === "player" ? 1 : 0);
+  const seq = sidesOnly(history);
+  if (seq.length < 40) return null;
 
-  // Base rate of player.
-  const pBase = (seq.reduce((a, x) => a + isP(x), 0) + 1) / (n + 2);
+  const pM1 = markovProb(seq, 1);
+  const pM2 = markovProb(seq, 2);
+  const p8 = windowRate(seq, 8);
+  const p16 = windowRate(seq, 16);
+  const p24 = windowRate(seq, 24);
 
-  // Markov order 1 and 2: probability next is player.
-  let c1 = 0,
-    t1 = 0,
-    c2 = 0,
-    t2 = 0;
-  for (let i = 2; i < n; i++) {
-    const a = seq[i - 2],
-      b = seq[i - 1],
-      c = seq[i];
-    if (b === last) {
-      t1++;
-      c1 += isP(c);
-    }
-    if (a === prev && b === last) {
-      t2++;
-      c2 += isP(c);
-    }
+  const fromProb = (p: number | null, edge = 0.08): Side | null => {
+    if (p === null) return null;
+    if (p >= 0.5 + edge) return "player";
+    if (p <= 0.5 - edge) return "banker";
+    return null;
+  };
+
+  const votes: Array<Side | null> = [
+    fromProb(pM1, 0.1),
+    fromProb(pM2, 0.1),
+    fromProb(p8, 0.12),
+    fromProb(p16, 0.1),
+    fromProb(p24, 0.08),
+    patternRepeat(seq, 2),
+    patternRepeat(seq, 3),
+    streakBreakVote(seq),
+    streakContinueVote(seq),
+    alternationVote(seq),
+    scoreGapVote(history),
+  ];
+
+  // Require strong consensus: at least 5 strategies pointing the same way,
+  // and the winner must outnumber the other side by 3+.
+  let p = 0;
+  let b = 0;
+  for (const v of votes) {
+    if (v === "player") p++;
+    else if (v === "banker") b++;
   }
-  const pM1 = (c1 + 1) / (t1 + 2);
-  const pM2 = (c2 + 1) / (t2 + 2);
+  if (p >= 5 && p - b >= 3) return "player";
+  if (b >= 5 && b - p >= 3) return "banker";
 
-  // Run-length survival: chance the current run continues.
-  let runLen = 1;
-  for (let i = n - 2; i >= 0 && seq[i] === last; i--) runLen++;
-  const runs: number[] = [];
-  let len = 1;
-  for (let i = 1; i < n; i++) {
-    if (seq[i] === seq[i - 1]) len++;
-    else {
-      runs.push(len);
-      len = 1;
-    }
+  // Secondary path: 4+ agree and no disagreement from markov2/window16
+  const core = majoritySide([fromProb(pM2, 0.08), fromProb(p16, 0.08), alternationVote(seq), streakBreakVote(seq), patternRepeat(seq, 2)], 3);
+  if (core) {
+    const agree = votes.filter((v) => v === core).length;
+    const against = votes.filter((v) => v && v !== core).length;
+    if (agree >= 4 && against <= 1) return core;
   }
-  const reach = runs.filter((r) => r >= runLen).length;
-  const survive = runs.filter((r) => r >= runLen + 1).length;
-  const pContinue = (survive + 1) / (reach + 2);
-  const pRun = last === "player" ? pContinue : 1 - pContinue;
 
-  // Short-window momentum (last 12).
-  const recent = seq.slice(-12);
-  const pRecent = (recent.reduce((a, x) => a + isP(x), 0) + 1) / (recent.length + 2);
-
-  const score =
-    0.35 * logit(clamp(pM2)) +
-    0.2 * logit(clamp(pM1)) +
-    0.3 * logit(clamp(pRun)) +
-    0.1 * logit(clamp(pRecent)) +
-    0.05 * logit(clamp(pBase));
-  const p = sigmoid(score);
-  if (Math.abs(p - 0.5) < 0.04) return null;
-  return p > 0.5 ? "player" : "banker";
+  return null;
 }
 
 export const emoji = (o: Outcome) => (o === "player" ? "🔵" : o === "banker" ? "🔴" : "🟡");
@@ -162,7 +295,6 @@ export function eventText(e: BotEvent): string {
     case "gale":
       return `⚠️ G1: ${emoji(e.side)} ${colorName(e.side)}\nProteção: 🟡`;
     case "green":
-      // Empate na entrada ou no G1 conta como green, com mensagem própria.
       if (e.kind === "tie") return `🟡 EMPATE NO BAC BO!`;
       return `✅ GREEN NO BAC BO!`;
     case "red":
