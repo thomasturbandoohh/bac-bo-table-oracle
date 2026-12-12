@@ -205,6 +205,37 @@ function alternationVote(seq: Side[]): Side | null {
   return null;
 }
 
+function mirrorVote(seq: Side[]): Side | null {
+  // Padrão espelho: AABB -> A, ABBA -> A
+  if (seq.length < 4) return null;
+  const [a, b, c, d] = seq.slice(-4) as [Side, Side, Side, Side];
+  if (a === b && c === d && a !== c) return a;
+  if (a !== b && b === c && a === d) return opposite(d);
+  return null;
+}
+
+function doubleChopVote(seq: Side[]): Side | null {
+  // Padrão 2x2 (AABBAA...): continua o bloco de dois
+  if (seq.length < 6) return null;
+  const w = seq.slice(-6);
+  const pairs = w[0] === w[1] && w[2] === w[3] && w[4] === w[5] && w[1] !== w[2] && w[3] !== w[4];
+  if (pairs) return opposite(w[5]!);
+  const last = seq.slice(-5);
+  if (last[0] === last[1] && last[2] === last[3] && last[1] !== last[2] && last[4] !== last[3]) return last[4]!;
+  return null;
+}
+
+function tieRecoveryVote(history: Round[]): Side | null {
+  // Após empate, a cor anterior ao empate tende a se repetir
+  const n = history.length;
+  if (n < 2 || history[n - 1]!.outcome !== "tie") return null;
+  for (let i = n - 2; i >= 0; i--) {
+    const o = history[i]!.outcome;
+    if (o !== "tie") return o;
+  }
+  return null;
+}
+
 function majoritySide(votes: Array<Side | null>, minAgree: number): Side | null {
   let p = 0;
   let b = 0;
@@ -224,7 +255,7 @@ function majoritySide(votes: Array<Side | null>, minAgree: number): Side | null 
  */
 export function decideEntry(history: Round[]): Side | null {
   const seq = sidesOnly(history);
-  if (seq.length < 40) return null;
+  if (seq.length < 20) return null;
 
   const pM1 = markovProb(seq, 1);
   const pM2 = markovProb(seq, 2);
@@ -251,6 +282,10 @@ export function decideEntry(history: Round[]): Side | null {
     streakContinueVote(seq),
     alternationVote(seq),
     scoreGapVote(history),
+    patternRepeat(seq, 4),
+    mirrorVote(seq),
+    doubleChopVote(seq),
+    tieRecoveryVote(history),
   ];
 
   // Require strong consensus: at least 5 strategies pointing the same way,
@@ -261,15 +296,15 @@ export function decideEntry(history: Round[]): Side | null {
     if (v === "player") p++;
     else if (v === "banker") b++;
   }
-  if (p >= 5 && p - b >= 3) return "player";
-  if (b >= 5 && b - p >= 3) return "banker";
+  if (p >= 4 && p - b >= 3) return "player";
+  if (b >= 4 && b - p >= 3) return "banker";
 
   // Secondary path: 4+ agree and no disagreement from markov2/window16
   const core = majoritySide([fromProb(pM2, 0.08), fromProb(p16, 0.08), alternationVote(seq), streakBreakVote(seq), patternRepeat(seq, 2)], 3);
   if (core) {
     const agree = votes.filter((v) => v === core).length;
     const against = votes.filter((v) => v && v !== core).length;
-    if (agree >= 4 && against <= 1) return core;
+    if (agree >= 3 && against <= 1) return core;
   }
 
   return null;
