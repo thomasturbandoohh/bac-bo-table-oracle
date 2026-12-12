@@ -2,8 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
-import { Bot, KeyRound, Loader2, Power, PowerOff } from "lucide-react";
-import { getPanel, login, startBot, stopBot } from "@/lib/panel.functions";
+import { Bot, KeyRound, Loader2, Power, PowerOff, RotateCcw } from "lucide-react";
+import { getPanel, login, resetSignals, startBot, stopBot } from "@/lib/panel.functions";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -86,10 +86,65 @@ function Index() {
       </Shell>
     );
   }
-  return <Shell>{p.running ? <RunningCard accessKey={key} /> : <ConfigCard accessKey={key} saved={p.saved} />}</Shell>;
+  return (
+    <Shell>
+      {p.running ? (
+        <RunningCard accessKey={key} score={p.score} />
+      ) : (
+        <ConfigCard accessKey={key} saved={p.saved} score={p.score} />
+      )}
+    </Shell>
+  );
 }
 
 const KEY_LEN = 16;
+
+type Score = { greens: number; reds: number; streak: number };
+
+function ScoreLine({ score }: { score: Score }) {
+  const total = score.greens + score.reds;
+  const rate = total === 0 ? 0 : (score.greens / total) * 100;
+  return (
+    <p className="text-center text-xs text-muted-foreground">
+      Placar: ✅ {score.greens} · ❌ {score.reds}
+      {total > 0 ? ` · ${rate.toFixed(1)}%` : " · 0%"}
+      {score.streak > 0 ? ` · 🔥 ${score.streak}` : ""}
+    </p>
+  );
+}
+
+function ResetSignalsButton({ accessKey }: { accessKey: string }) {
+  const qc = useQueryClient();
+  const reset = useServerFn(resetSignals);
+  const [msg, setMsg] = useState("");
+  const m = useMutation({
+    mutationFn: () => reset({ data: { key: accessKey } }),
+    onSuccess: (r) => {
+      if (r.ok) {
+        setMsg("Placar e sinais zerados.");
+        qc.invalidateQueries({ queryKey: ["panel"] });
+      } else setMsg(r.error ?? "Não foi possível reiniciar.");
+    },
+    onError: () => setMsg("Erro ao reiniciar. Tente de novo."),
+  });
+  return (
+    <div className="w-full space-y-2">
+      <button
+        type="button"
+        onClick={() => {
+          setMsg("");
+          m.mutate();
+        }}
+        disabled={m.isPending}
+        className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-secondary/60 px-4 py-3 text-sm font-bold text-foreground transition duration-300 hover:bg-secondary disabled:opacity-60"
+      >
+        {m.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
+        Reiniciar sinais (zerar placar)
+      </button>
+      {msg && <p className="text-center text-xs text-muted-foreground">{msg}</p>}
+    </div>
+  );
+}
 
 function KeyCard({ firstTime, onOk }: { firstTime: boolean; onOk: (k: string) => void }) {
   const [value, setValue] = useState("");
@@ -164,7 +219,7 @@ function KeyCard({ firstTime, onOk }: { firstTime: boolean; onOk: (k: string) =>
 
 type Saved = { botToken: boolean; chatId: boolean; lynxKey: boolean; betUrl: boolean };
 
-function ConfigCard({ accessKey, saved }: { accessKey: string; saved: Saved }) {
+function ConfigCard({ accessKey, saved, score }: { accessKey: string; saved: Saved; score: Score }) {
   const qc = useQueryClient();
   const [form, setForm] = useState({ botToken: "", chatId: "", lynxKey: "", betUrl: "" });
   const [error, setError] = useState("");
@@ -190,7 +245,10 @@ function ConfigCard({ accessKey, saved }: { accessKey: string; saved: Saved }) {
   return (
     <Card>
       <h2 className="mb-1 text-center text-lg font-bold text-foreground">Configurar robô</h2>
-      <p className="mb-6 text-center text-sm text-muted-foreground">Preencha tudo e clique em Ligar.</p>
+      <p className="mb-2 text-center text-sm text-muted-foreground">Preencha tudo e clique em Ligar.</p>
+      <div className="mb-4">
+        <ScoreLine score={score} />
+      </div>
       <form onSubmit={submit} className="space-y-4">
         {fields.map((f) => (
           <label key={f.k} className="block">
@@ -211,13 +269,16 @@ function ConfigCard({ accessKey, saved }: { accessKey: string; saved: Saved }) {
           {m.isPending ? "Verificando..." : "Ligar"}
         </button>
       </form>
+      <div className="mt-3">
+        <ResetSignalsButton accessKey={accessKey} />
+      </div>
     </Card>
   );
 }
 
 const ROBOT_TEXT = "Fui ligado com sucesso! Já estou analisando a mesa e mandando os sinais no seu canal.";
 
-function RunningCard({ accessKey }: { accessKey: string }) {
+function RunningCard({ accessKey, score }: { accessKey: string; score: Score }) {
   const qc = useQueryClient();
   const stop = useServerFn(stopBot);
   const [shown, setShown] = useState("");
@@ -249,17 +310,23 @@ function RunningCard({ accessKey }: { accessKey: string }) {
           {shown.length < ROBOT_TEXT.length && <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-primary align-middle" />}
         </div>
         <p className="mt-3 text-xs text-muted-foreground">Pode fechar o site: continuo rodando no servidor.</p>
+        <div className="mt-3">
+          <ScoreLine score={score} />
+        </div>
         <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-secondary px-3 py-1 text-xs font-medium text-success">
           <span className="h-2 w-2 animate-pulse rounded-full bg-success" /> Online
         </div>
-        <button
-          onClick={() => m.mutate()}
-          disabled={m.isPending}
-          className="mt-7 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-destructive/50 bg-destructive/10 px-4 py-3 text-sm font-bold text-destructive transition duration-300 hover:bg-destructive/20 disabled:opacity-60"
-        >
-          {m.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <PowerOff className="h-4 w-4" />}
-          Desligar
-        </button>
+        <div className="mt-7 w-full space-y-3">
+          <ResetSignalsButton accessKey={accessKey} />
+          <button
+            onClick={() => m.mutate()}
+            disabled={m.isPending}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-destructive/50 bg-destructive/10 px-4 py-3 text-sm font-bold text-destructive transition duration-300 hover:bg-destructive/20 disabled:opacity-60"
+          >
+            {m.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <PowerOff className="h-4 w-4" />}
+            Desligar
+          </button>
+        </div>
       </div>
     </Card>
   );

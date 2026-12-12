@@ -19,6 +19,24 @@ async function checkKey(key: string): Promise<boolean> {
   return !!data?.access_key_hash && data.access_key_hash === (await sha256(key));
 }
 
+/** Zera placar e sinal aberto — permite recomeçar a contagem do zero. */
+async function resetBotState(db: Awaited<ReturnType<typeof admin>>) {
+  await db
+    .from("bot_state")
+    .update({
+      open_signal: null,
+      wait_rounds: 0,
+      greens: 0,
+      reds: 0,
+      streak: 0,
+      last_round_id: null,
+      last_settled_at: null,
+      locked_until: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", 1);
+}
+
 export const getPanel = createServerFn({ method: "POST" })
   .inputValidator((d) => z.object({ key: z.string().max(200) }).parse(d))
   .handler(async ({ data }) => {
@@ -27,11 +45,14 @@ export const getPanel = createServerFn({ method: "POST" })
     const hasKey = !!cfg?.access_key_hash;
     const authorized = hasKey && !!data.key && cfg?.access_key_hash === (await sha256(data.key));
     if (!authorized || !cfg) return { hasKey, authorized: false as const };
+
+    const { data: st } = await db.from("bot_state").select("greens, reds, streak").eq("id", 1).single();
     return {
       hasKey,
       authorized: true as const,
       running: cfg.running,
       saved: { botToken: !!cfg.bot_token, chatId: !!cfg.chat_id, lynxKey: !!cfg.lynx_key, betUrl: !!cfg.bet_url },
+      score: { greens: st?.greens ?? 0, reds: st?.reds ?? 0, streak: st?.streak ?? 0 },
     };
   });
 
@@ -77,7 +98,8 @@ export const startBot = createServerFn({ method: "POST" })
     if (!lx.ok) return { ok: false, error: `A LynxMetrics recusou a key (erro ${lx.status}).` };
 
     await db.from("bot_config").update({ bot_token: botToken, chat_id: chatId, lynx_key: lynxKey, bet_url: betUrl, running: true, updated_at: new Date().toISOString() }).eq("id", 1);
-    await db.from("bot_state").update({ last_round_id: null, last_settled_at: null, open_signal: null, wait_rounds: 0 }).eq("id", 1);
+    // Liga sempre com placar e sinais zerados
+    await resetBotState(db);
     return { ok: true, error: null };
   });
 
@@ -89,4 +111,14 @@ export const stopBot = createServerFn({ method: "POST" })
     await db.from("bot_config").update({ running: false }).eq("id", 1);
     await db.from("bot_state").update({ open_signal: null, wait_rounds: 0 }).eq("id", 1);
     return { ok: true };
+  });
+
+/** Reinicia placar e estado de sinais para 0 (pode usar com o robô ligado ou desligado). */
+export const resetSignals = createServerFn({ method: "POST" })
+  .inputValidator((d) => z.object({ key: keySchema }).parse(d))
+  .handler(async ({ data }) => {
+    if (!(await checkKey(data.key))) return { ok: false, error: "Key de acesso inválida." };
+    const db = await admin();
+    await resetBotState(db);
+    return { ok: true, error: null };
   });
