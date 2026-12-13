@@ -307,7 +307,7 @@ export function eventText(e: BotEvent): string {
     case "red":
       return `🔴RED NO BAC BO🔴`;
     case "score":
-      return `📊 PLACAR ATUAL\n🟢 Vitória: ${e.greens}\n🔴 Loss: ${e.reds}\nAssertividade: ${fmtRate(e.rate)}`;
+      return `📊 PLACAR ATUAL\n🟢 Vitória: ${e.greens}\n🔴 Loss: ${e.reds}\n🎯 Assertividade: ${fmtRate(e.rate)}`;
     case "streak":
       return `🔥SEQUÊNCIA🔥\n${e.count} greens seguidos!`;
   }
