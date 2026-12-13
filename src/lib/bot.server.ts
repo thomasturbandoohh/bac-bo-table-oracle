@@ -49,7 +49,7 @@ function betButton(url: string) {
   return { inline_keyboard: [[{ text: "🎰 APOSTAR AQUI", url }]] };
 }
 
-/** Entrada em texto limpo (estilo do canal) + botão APOSTAR AQUI só na entrada confirmada. */
+/** Entrada confirmada + botão APOSTAR AQUI. */
 export async function sendEntry(cfg: Config, _origin: string, side: "player" | "banker", last: Outcome) {
   const text = entryText(side, last);
   const r = await telegram(cfg.bot_token, "sendMessage", {
@@ -103,7 +103,6 @@ async function processOnce(cfg: Config, origin: string): Promise<string | null> 
     const idx = history.findIndex((r) => r.id === row.last_round_id);
     fresh = idx >= 0 ? history.slice(idx + 1) : history.filter((r) => r.settledAt > (row.last_settled_at ?? ""));
   }
-  // An open signal only resolves with rounds after the one it was sent on.
   if (state.openSignal) {
     const baseIdx = history.findIndex((r) => r.id === state.openSignal?.baseId);
     if (baseIdx >= 0) fresh = fresh.filter((r) => history.indexOf(r) > baseIdx);
@@ -112,10 +111,12 @@ async function processOnce(cfg: Config, origin: string): Promise<string | null> 
   const { state: next, events } = applyRounds(state, fresh);
   state = next;
   for (const e of events) {
-    // Botão "APOSTAR AQUI" só na entrada confirmada (sendEntry). Gale e demais eventos vão sem link.
+    // Botão "APOSTAR AQUI" na entrada (sendEntry) e no G1.
+    const withButton = e.type === "gale";
     await telegram(cfg.bot_token, "sendMessage", {
       chat_id: cfg.chat_id,
       text: eventText(e),
+      ...(withButton ? { reply_markup: betButton(cfg.bet_url) } : {}),
     });
   }
 

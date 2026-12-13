@@ -123,23 +123,6 @@ function chopScore(seq: Side[], lookback: number): number | null {
 function patternRepeat(seq: Side[], patternLen: number): Side | null {
   if (seq.length < patternLen * 3) return null;
   const pat = seq.slice(-patternLen);
-  let hits = 0;
-  let total = 0;
-  for (let i = 0; i + patternLen < seq.length; i++) {
-    let match = true;
-    for (let j = 0; j < patternLen; j++) {
-      if (seq[i + j] !== pat[j]) {
-        match = false;
-        break;
-      }
-    }
-    if (!match) continue;
-    const next = seq[i + patternLen];
-    if (!next) continue;
-    total++;
-    if (next === pat[0]) hits++; // weak signal; we track side of what followed
-  }
-  // Count what actually followed the pattern historically
   let followP = 0;
   let followT = 0;
   for (let i = 0; i + patternLen < seq.length; i++) {
@@ -166,7 +149,6 @@ function streakBreakVote(seq: Side[]): Side | null {
   const len = runLength(seq);
   const last = seq[seq.length - 1];
   if (!last || len < 4) return null;
-  // After long streak, vote mean-reversion (break)
   if (len >= 5) return opposite(last);
   if (len === 4) return opposite(last);
   return null;
@@ -176,7 +158,6 @@ function streakContinueVote(seq: Side[]): Side | null {
   const len = runLength(seq);
   const last = seq[seq.length - 1];
   if (!last || len < 2 || len > 3) return null;
-  // Short healthy streak: slight continue bias
   return last;
 }
 
@@ -198,15 +179,12 @@ function alternationVote(seq: Side[]): Side | null {
   if (chop === null) return null;
   const last = seq[seq.length - 1];
   if (!last) return null;
-  // Strong chop → expect alternate
   if (chop >= 0.7) return opposite(last);
-  // Very sticky → expect continue
   if (chop <= 0.25 && runLength(seq) >= 2) return last;
   return null;
 }
 
 function mirrorVote(seq: Side[]): Side | null {
-  // Padrão espelho: AABB -> A, ABBA -> A
   if (seq.length < 4) return null;
   const [a, b, c, d] = seq.slice(-4) as [Side, Side, Side, Side];
   if (a === b && c === d && a !== c) return a;
@@ -215,7 +193,6 @@ function mirrorVote(seq: Side[]): Side | null {
 }
 
 function doubleChopVote(seq: Side[]): Side | null {
-  // Padrão 2x2 (AABBAA...): continua o bloco de dois
   if (seq.length < 6) return null;
   const w = seq.slice(-6);
   const pairs = w[0] === w[1] && w[2] === w[3] && w[4] === w[5] && w[1] !== w[2] && w[3] !== w[4];
@@ -226,7 +203,6 @@ function doubleChopVote(seq: Side[]): Side | null {
 }
 
 function tieRecoveryVote(history: Round[]): Side | null {
-  // Após empate, a cor anterior ao empate tende a se repetir
   const n = history.length;
   if (n < 2 || history[n - 1]!.outcome !== "tie") return null;
   for (let i = n - 2; i >= 0; i--) {
@@ -251,7 +227,6 @@ function majoritySide(votes: Array<Side | null>, minAgree: number): Side | null 
 /**
  * Multi-strategy live consensus.
  * Only enters when several independent strategies agree on the same side.
- * Fewer signals, higher filter — tuned for selective assertiveness.
  */
 export function decideEntry(history: Round[]): Side | null {
   const seq = sidesOnly(history);
@@ -288,8 +263,6 @@ export function decideEntry(history: Round[]): Side | null {
     tieRecoveryVote(history),
   ];
 
-  // Require strong consensus: at least 5 strategies pointing the same way,
-  // and the winner must outnumber the other side by 3+.
   let p = 0;
   let b = 0;
   for (const v of votes) {
@@ -299,7 +272,6 @@ export function decideEntry(history: Round[]): Side | null {
   if (p >= 4 && p - b >= 3) return "player";
   if (b >= 4 && b - p >= 3) return "banker";
 
-  // Secondary path: 4+ agree and no disagreement from markov2/window16
   const core = majoritySide([fromProb(pM2, 0.08), fromProb(p16, 0.08), alternationVote(seq), streakBreakVote(seq), patternRepeat(seq, 2)], 3);
   if (core) {
     const agree = votes.filter((v) => v === core).length;
@@ -330,13 +302,13 @@ export function eventText(e: BotEvent): string {
     case "gale":
       return `⚠️ G1: ${emoji(e.side)} ${colorName(e.side)}\nProteção: 🟡`;
     case "green":
-      if (e.kind === "tie") return `🟡 EMPATE NO BAC BO!`;
-      return `✅ GREEN NO BAC BO!`;
+      if (e.kind === "tie") return `🟡EMPATE NO BAC BO🟡`;
+      return `🟢GREEN NO BAC BO🟢`;
     case "red":
-      return `❌ RED NO BAC BO!`;
+      return `🔴RED NO BAC BO🔴`;
     case "score":
-      return `📊 PLACAR ATUAL\nVitória: ${e.greens}\nLoss: ${e.reds}\nAssertividade: ${fmtRate(e.rate)}`;
+      return `📊 PLACAR ATUAL\n🟢 Vitória: ${e.greens}\n🔴 Loss: ${e.reds}\nAssertividade: ${fmtRate(e.rate)}`;
     case "streak":
-      return `🔥 SEQUÊNCIA\n${e.count} greens seguidos!`;
+      return `🔥SEQUÊNCIA🔥\n${e.count} greens seguidos!`;
   }
 }
